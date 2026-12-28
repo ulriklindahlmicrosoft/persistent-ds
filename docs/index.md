@@ -48,9 +48,14 @@ pds uses the terms of its predecessor, [persistent-ds](https://github.com/Cooolr
     `subprocess` to run `flatc`.
   - **`flatc`** is built by CMake from the downloaded FlatBuffers source. The `flatbuffers` Python
     package is not needed by `pdsc`, only later by the Python port.
-  - **No `pip` needed:** Lark, Jinja2 and MarkupSafe run as pure Python. CMake downloads their
-    wheel files and puts them on `PYTHONPATH` when it runs `pdsc`, so a build only needs a Python
-    interpreter, found with `find_package(Python3 COMPONENTS Interpreter)`.
+  - **Python virtual environment:** `cmake/Python.cmake` creates `.venv` at the repository root
+    when CMake configures, and installs the packages listed in `src/pdsc/requirements.txt` into it
+    with `pip`. The versions are pinned. The packages are installed again when that file changes.
+    Builds and editors use the same environment.
+  - **Existing environment:** configure with `-DPDS_PYTHON_EXECUTABLE=<path to python>` to use an
+    existing environment instead, for example a virtual environment or a conda environment made
+    elsewhere. Then no `.venv` is created and nothing is installed. CMake only checks that it is
+    Python 3.10 or newer, and that Lark and Jinja2 can be imported.
   - **For development only:** `pytest` for the tests of `pdsc`, and optionally `ruff` and `mypy`.
 - **Runtime library:** the code shared by all generated libraries: hashes, the envelope, the storage
   backend interface, the included backends and the built-in item types.
@@ -387,7 +392,8 @@ CountNodes(Edited);
 
 - CMake 3.30 or newer
 - A C++20 compiler
-- Python 3.10 or newer, for the generator `pdsc` (planned)
+- Python 3.10 or newer, with the `venv` module and `pip`, for the generator `pdsc`. On Debian and
+  Ubuntu, install the `python3-venv` and `python3-pip` packages.
 - Internet access for the first configure, which downloads the dependencies
 
 ## Dependencies
@@ -400,10 +406,16 @@ The dependencies are downloaded by `cmake/Dependencies.cmake`:
 | [FlatBuffers](https://github.com/google/flatbuffers) | Serializing stored data |
 | [xxHash](https://github.com/Cyan4973/xxHash) | `xxh3-128` hashes, when `PDS_WITH_XXHASH` is on |
 | [BLAKE3](https://github.com/BLAKE3-team/BLAKE3) | `blake3` hashes, when `PDS_WITH_BLAKE3` is on |
-| [Lark](https://github.com/lark-parser/lark) | Planned: parsing `.pds` files in `pdsc`. Downloaded as a wheel file. |
-| [Jinja2](https://github.com/pallets/jinja) and [MarkupSafe](https://github.com/pallets/markupsafe) | Planned: code templates in `pdsc`. Downloaded as wheel files. |
 
 A hash library is only downloaded when its option is on.
+
+The Python packages of `pdsc` are installed by `cmake/Python.cmake`, into the virtual environment
+`.venv`:
+
+| Package | Used for |
+|---------|----------|
+| [Lark](https://github.com/lark-parser/lark) | Parsing `.pds` files |
+| [Jinja2](https://github.com/pallets/jinja), with [MarkupSafe](https://github.com/pallets/markupsafe) | Code templates |
 
 ## Building
 
@@ -415,6 +427,10 @@ ctest --test-dir build -C Debug --output-on-failure
 
 To leave out a hash library, configure with `-DPDS_WITH_XXHASH=OFF` or `-DPDS_WITH_BLAKE3=OFF`.
 
+To use an existing Python environment instead of `.venv`, configure with
+`-DPDS_PYTHON_EXECUTABLE=<path to python>`. The packages in `src/pdsc/requirements.txt` must
+already be installed in it.
+
 ## Repository layout
 
 | Folder | Contents |
@@ -423,5 +439,6 @@ To leave out a hash library, configure with `-DPDS_WITH_XXHASH=OFF` or `-DPDS_WI
 | `docs/` | Documentation |
 | `docs/language/` | The pds schema language: its documentation and grammar |
 | `docs/types/` | One document per planned data structure |
-| `src/` | Source files, one folder per language |
+| `src/` | Source files, one folder per language, and the generator |
 | `src/cpp/` | C++ implementation |
+| `src/pdsc/` | The generator `pdsc`, in Python, and its `requirements.txt` |

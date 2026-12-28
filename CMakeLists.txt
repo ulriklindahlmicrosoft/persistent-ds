@@ -21,4 +21,7 @@ set_property(GLOBAL PROPERTY USE_FOLDERS ON)
 # Download GoogleTest, FlatBuffers and the hash libraries
 include(cmake/Dependencies.cmake)
 
+# Create the Python virtual environment for the generator pdsc
+include(cmake/Python.cmake)
+
 add_subdirectory(src/cpp)

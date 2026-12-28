@@ -2,5 +2,10 @@
 /out/
 /.vs/
 
+# Python virtual environment, created by cmake/Python.cmake
+/.venv/
+
 # Throw-away experiments, not part of the project
 /experiment/
+
+.vscode/
