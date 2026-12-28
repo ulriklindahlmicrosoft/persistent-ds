@@ -50,14 +50,17 @@ pds uses the terms of its predecessor, [persistent-ds](https://github.com/Cooolr
   - **`flatc`** is built by CMake from the downloaded FlatBuffers source. The `flatbuffers` Python
     package is not needed by `pdsc`, only later by the Python port.
   - **Python virtual environment:** `cmake/Python.cmake` creates `.venv` at the repository root
-    when CMake configures, and installs the packages listed in `src/pdsc/requirements.txt` into it
-    with `pip`. The versions are pinned. The packages are installed again when that file changes.
-    Builds and editors use the same environment.
+    when CMake configures, and installs the packages listed in `requirements.txt` at the
+    repository root into it with `pip`. The versions are pinned. The packages are installed again
+    when that file changes. It is the only Python environment of the project: builds, tests and
+    editors all use it.
   - **Existing environment:** configure with `-DPDS_PYTHON_EXECUTABLE=<path to python>` to use an
     existing environment instead, for example a virtual environment or a conda environment made
     elsewhere. Then no `.venv` is created and nothing is installed. CMake only checks that it is
-    Python 3.10 or newer, and that Lark and Jinja2 can be imported.
-  - **For development only:** `pytest` for the tests of `pdsc`, and optionally `ruff` and `mypy`.
+    Python 3.10 or newer, and that Lark and Jinja2 can be imported, and pytest when
+    `PDS_BUILD_TESTS` is on.
+  - **Tests:** pytest, also listed in `requirements.txt`. The tests are in `src/pdsc/tests/`, and
+    `ctest` runs them when `PDS_BUILD_TESTS` is on.
 - **Runtime library:** the code shared by all generated libraries: hashes, the envelope, the storage
   backend interface, the included backends and the built-in item types.
 - **CMake function:** `pds_add_library()` runs `pdsc` and creates a library target from the
@@ -112,7 +115,7 @@ pds is a content-addressed store of entities. The data is stored as FlatBuffers.
 - **Schema input:** users write their schemas in the pds schema language, in `.pds` files. The
   syntax is close to `.fbs`, but pds concepts are written directly:
 
-  ```
+  ```pds
   namespace geometry;
 
   /// A triangle mesh.
@@ -403,20 +406,21 @@ The dependencies are downloaded by `cmake/Dependencies.cmake`:
 
 | Dependency | Used for |
 |------------|----------|
-| [GoogleTest](https://github.com/google/googletest) | Unit tests |
+| [GoogleTest](https://github.com/google/googletest) | Unit tests of the C++ code, when `PDS_BUILD_TESTS` is on |
 | [FlatBuffers](https://github.com/google/flatbuffers) | Serializing stored data |
 | [xxHash](https://github.com/Cyan4973/xxHash) | `xxh3-128` hashes, when `PDS_WITH_XXHASH` is on |
 | [BLAKE3](https://github.com/BLAKE3-team/BLAKE3) | `blake3` hashes, when `PDS_WITH_BLAKE3` is on |
 
 A hash library is only downloaded when its option is on.
 
-The Python packages of `pdsc` are installed by `cmake/Python.cmake`, into the virtual environment
-`.venv`:
+The Python packages are listed in `requirements.txt`, and installed by `cmake/Python.cmake` into
+the virtual environment `.venv`:
 
 | Package | Used for |
 |---------|----------|
 | [Lark](https://github.com/lark-parser/lark) | Parsing `.pds` files |
 | [Jinja2](https://github.com/pallets/jinja), with [MarkupSafe](https://github.com/pallets/markupsafe) | Code templates |
+| [pytest](https://github.com/pytest-dev/pytest) | Tests of `pdsc` |
 
 ## Building
 
@@ -428,9 +432,14 @@ ctest --test-dir build -C Debug --output-on-failure
 
 To leave out a hash library, configure with `-DPDS_WITH_XXHASH=OFF` or `-DPDS_WITH_BLAKE3=OFF`.
 
+`ctest` runs all tests: the GoogleTest tests of the C++ code, and the pytest tests of `pdsc`. To
+run only the `pdsc` tests, run pytest from `src/pdsc`, for example
+`../../.venv/bin/python -m pytest`. Configure with `-DPDS_BUILD_TESTS=OFF` to leave out the
+tests.
+
 To use an existing Python environment instead of `.venv`, configure with
-`-DPDS_PYTHON_EXECUTABLE=<path to python>`. The packages in `src/pdsc/requirements.txt` must
-already be installed in it.
+`-DPDS_PYTHON_EXECUTABLE=<path to python>`. The packages in `requirements.txt` must already be
+installed in it. pytest is only needed when the tests are on.
 
 ## Repository layout
 
@@ -442,4 +451,5 @@ already be installed in it.
 | `docs/types/` | One document per planned data structure |
 | `src/` | Source files, one folder per language, and the generator |
 | `src/cpp/` | C++ implementation |
-| `src/pdsc/` | The generator `pdsc`, in Python: the grammar `pds.lark` and `requirements.txt` |
+| `src/pdsc/` | The generator `pdsc`, in Python, and its grammar `pds.lark` |
+| `src/pdsc/tests/` | Tests of `pdsc`, run with pytest |

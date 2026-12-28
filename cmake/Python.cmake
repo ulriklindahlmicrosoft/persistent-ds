@@ -1,21 +1,22 @@
-# Creates the Python virtual environment for the generator pdsc, and installs its packages.
+# Creates the Python virtual environment of pds, and installs its packages.
 #
-# By default the environment is .venv at the repository root, so builds and editors use the same
-# one. The packages are listed with pinned versions in src/pdsc/requirements.txt. They are
-# installed again when that file changes.
+# By default the environment is .venv at the repository root. It is the only Python environment
+# of the project, so builds, tests and editors all use it. The packages are listed with pinned
+# versions in requirements.txt at the repository root. They are installed again when that file
+# changes.
 #
 # To use an existing environment instead, set PDS_PYTHON_EXECUTABLE to its Python interpreter.
 # Then no .venv is created and nothing is installed; the packages must already be installed in it.
 #
 # Variables:
-#   PDS_PYTHON_EXECUTABLE   The Python interpreter that runs pdsc
+#   PDS_PYTHON_EXECUTABLE   The Python interpreter that runs pdsc and its tests
 
 include_guard(GLOBAL)
 
 set(PDS_PYTHON_EXECUTABLE "" CACHE FILEPATH
-    "Python interpreter of an existing environment for pdsc. Empty: create .venv in the repository.")
+    "Python interpreter of an existing environment for pds. Empty: create .venv in the repository.")
 
-set(PdsRequirementsFile "${CMAKE_CURRENT_LIST_DIR}/../src/pdsc/requirements.txt")
+set(PdsRequirementsFile "${CMAKE_CURRENT_LIST_DIR}/../requirements.txt")
 cmake_path(NORMAL_PATH PdsRequirementsFile)
 
 # Use an existing environment, and only check its Python version and packages
@@ -33,8 +34,14 @@ if(PDS_PYTHON_EXECUTABLE)
         message(FATAL_ERROR "The Python of ${PDS_PYTHON_EXECUTABLE} is older than 3.10.")
     endif()
 
+    # pytest is only needed when the tests are built
+    set(RequiredModules "lark, jinja2")
+    if(PDS_BUILD_TESTS)
+        string(APPEND RequiredModules ", pytest")
+    endif()
+
     execute_process(
-        COMMAND "${PDS_PYTHON_EXECUTABLE}" -c "import lark, jinja2"
+        COMMAND "${PDS_PYTHON_EXECUTABLE}" -c "import ${RequiredModules}"
         RESULT_VARIABLE ImportResult
         OUTPUT_QUIET
         ERROR_QUIET
@@ -42,7 +49,7 @@ if(PDS_PYTHON_EXECUTABLE)
     if(NOT ImportResult EQUAL 0)
         message(FATAL_ERROR
             "The Python environment of ${PDS_PYTHON_EXECUTABLE} does not have the packages of "
-            "pdsc. Install them with: "
+            "pds. Install them with: "
             "\"${PDS_PYTHON_EXECUTABLE}\" -m pip install -r \"${PdsRequirementsFile}\"")
     endif()
 
@@ -86,7 +93,7 @@ if(EXISTS "${InstalledHashFile}")
 endif()
 
 if(NOT RequirementsHash STREQUAL InstalledHash)
-    message(STATUS "Installing the Python packages of pdsc into ${PdsVenvDirectory}")
+    message(STATUS "Installing the Python packages of pds into ${PdsVenvDirectory}")
     execute_process(
         COMMAND "${PDS_PYTHON_EXECUTABLE}" -m pip install
                 --disable-pip-version-check --quiet --requirement "${PdsRequirementsFile}"

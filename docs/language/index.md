@@ -14,7 +14,10 @@ document describes the rules that the grammar cannot express.
 
 ## Example
 
-```
+Examples of `.pds` files in the documentation are code blocks marked `pds`. The tests of `pdsc`
+parse every one of them, so they always follow the grammar.
+
+```pds
 include "materials.pds";
 
 namespace geometry;

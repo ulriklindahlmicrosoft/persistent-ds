@@ -57,7 +57,7 @@ Data whose fields are not known when the schema is written, such as the texture 
 of a mesh, is stored in an `ItemTable` from a name to an item, rather than in a fixed number of
 fields. The item is a user item, or a built-in item type:
 
-```
+```pds
 item TexCoordSet
 {
     coords: IdxVector<FVec2>;

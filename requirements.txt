@@ -1,0 +1,9 @@
+# Python packages of pds, installed into the virtual environment .venv by cmake/Python.cmake.
+# The versions are pinned, so every build uses the same.
+
+# The generator pdsc
+jinja2==3.1.6
+lark==1.3.1
+
+# The tests of pdsc
+pytest==9.2.0

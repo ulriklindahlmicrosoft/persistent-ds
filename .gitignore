@@ -5,6 +5,10 @@
 # Python virtual environment, created by cmake/Python.cmake
 /.venv/
 
+# Python files written when the code or the tests are run by hand
+__pycache__/
+.pytest_cache/
+
 # Throw-away experiments, not part of the project
 /experiment/
 
