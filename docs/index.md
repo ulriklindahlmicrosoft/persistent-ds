@@ -41,7 +41,8 @@ pds uses the terms of its predecessor, [persistent-ds](https://github.com/Cooolr
   - **Python 3.10 or newer.** `pds_add_library()` runs `pdsc` at build time, so the code is
     generated on every build machine. Code generated ahead of time is planned for later (see
     Later).
-  - **Lark** parses `.pds` files. Its grammar follows [pds.ebnf](language/pds.ebnf).
+  - **Lark** parses `.pds` files, with its LALR parser. The grammar is
+    [src/pdsc/pds.lark](../src/pdsc/pds.lark), the one source of truth for the syntax.
   - **Jinja2**, with **MarkupSafe**, writes the `.fbs` files and the code, from one template folder
     per language.
   - **The standard library** does the rest: `argparse`, `dataclasses`, `pathlib`, and
@@ -136,7 +137,7 @@ pds is a content-addressed store of entities. The data is stored as FlatBuffers.
   - **Schema evolution:** the generated `.fbs` files define the stored format. Schema evolution is
     checked by comparing them with the previous version, using `flatc --conform`.
   - **Reference:** the full language is described in [The pds schema language](language/index.md),
-    with its grammar in [pds.ebnf](language/pds.ebnf).
+    with its grammar in [src/pdsc/pds.lark](../src/pdsc/pds.lark).
 - **Composite tables:** `pdsc` generates one FlatBuffers table for each set of parameters that a
   built-in item type is used with, like a C++ compiler instantiating a template. The table is named
   after the template and its parameters, in their standard names, joined by `_`: for example
@@ -437,8 +438,8 @@ already be installed in it.
 |--------|----------|
 | `cmake/` | CMake support files |
 | `docs/` | Documentation |
-| `docs/language/` | The pds schema language: its documentation and grammar |
+| `docs/language/` | Documentation of the pds schema language |
 | `docs/types/` | One document per planned data structure |
 | `src/` | Source files, one folder per language, and the generator |
 | `src/cpp/` | C++ implementation |
-| `src/pdsc/` | The generator `pdsc`, in Python, and its `requirements.txt` |
+| `src/pdsc/` | The generator `pdsc`, in Python: the grammar `pds.lark` and `requirements.txt` |

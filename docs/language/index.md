@@ -8,7 +8,8 @@ Users describe their entities and items in `.pds` files. `pdsc` reads them and w
 - the code for each language: the FlatBuffers code, and the pds classes `X`, `XEdit` and `XView`
 
 The syntax is close to FlatBuffers `.fbs` files, but pds concepts, such as value types and
-built-in item types, are written directly. The full grammar is in [pds.ebnf](pds.ebnf). This
+built-in item types, are written directly. The grammar is
+[src/pdsc/pds.lark](../../src/pdsc/pds.lark), which the generator `pdsc` parses with. This
 document describes the rules that the grammar cannot express.
 
 ## Example
