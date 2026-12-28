@@ -1,5 +1,6 @@
 // The header at the start of every pds entity file. It is a size-prefixed FlatBuffer.
 // This schema belongs to pds: graph walks only need this file, not the entity schemas.
+// pdsc copies it into every generated library, as fbs/pds/header.fbs.
 
 namespace pds.fbs;
 

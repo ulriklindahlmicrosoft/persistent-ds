@@ -5,6 +5,7 @@ what pdsc supports so far; anything else in a schema is reported as not supporte
 """
 
 import dataclasses
+import pathlib
 
 import lark
 
@@ -73,6 +74,7 @@ class Entity:
 class Schema:
     """One .pds file."""
 
+    SourceFile: pathlib.Path    # the .pds file, as it was given to pdsc; errors name it
     FileName: str               # <schema>.pds
     Stem: str                   # <schema>: the file name without its extension
     Namespace: str              # the parts of the namespace, separated by dots
@@ -155,7 +157,7 @@ def ReadEntity(EntityNode: lark.Tree) -> Entity:
     return Entity(Name=Name, Description=Description, Fields=Fields)
 
 
-def ReadSchema(Tree: lark.Tree, FileName: str) -> Schema:
+def ReadSchema(Tree: lark.Tree, SourceFile: pathlib.Path) -> Schema:
     """Reads the model of a parsed .pds file.
 
     A file has one namespace for now, set before its first entity.
@@ -190,5 +192,10 @@ def ReadSchema(Tree: lark.Tree, FileName: str) -> Schema:
             raise SchemaError(f"more than one entity is named '{SchemaEntity.Name}'")
         EntityNames.add(SchemaEntity.Name)
 
-    Stem = FileName.removesuffix(".pds")
-    return Schema(FileName=FileName, Stem=Stem, Namespace=Namespace, Entities=Entities)
+    return Schema(
+        SourceFile=SourceFile,
+        FileName=SourceFile.name,
+        Stem=SourceFile.stem,
+        Namespace=Namespace,
+        Entities=Entities,
+    )

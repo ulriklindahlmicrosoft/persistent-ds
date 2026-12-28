@@ -27,13 +27,16 @@ pds uses the terms of its predecessor, [persistent-ds](https://github.com/Cooolr
 
 ## Parts
 
-- **Generator (`pdsc`):** a program that reads the user's schemas and writes:
-  - **Plain `.fbs` files:** the full set of FlatBuffers schemas, for the pds types and for the
-    user's types in their FlatBuffers form. With these, any FlatBuffers implementation, such as
-    `flatc`, can read pds files without pds.
-  - **Code:** it runs the FlatBuffers code generators on those `.fbs` files, and adds the pds code:
-    entity references, item ids, envelope handling, hashing, and reading and writing through a
-    store.
+- **Generator (`pdsc`):** a program that reads the user's schemas, and writes a self-contained
+  library with one folder per output language:
+  - **`fbs/`:** the full set of FlatBuffers schemas: the header of every entity file, and the user's
+    types in their FlatBuffers form. With these, any FlatBuffers implementation, such as `flatc`,
+    can read pds files without pds.
+  - **`cpp/`:** a CMake library with the code that `flatc` generates from the `.fbs` files, the pds
+    code of each entity (entity references, item ids, envelope handling, hashing, and reading and
+    writing through a store), and a copy of the pds runtime library. It needs no Python, no `flatc`
+    and nothing from the pds repository.
+  - **Later:** one folder each for Python, C# and Rust.
 
   Users write their schemas in the pds schema language, in `.pds` files (see Schema input).
 
@@ -42,16 +45,34 @@ pds uses the terms of its predecessor, [persistent-ds](https://github.com/Cooolr
     else in a schema stops with an error that says it is not supported yet. Each new feature is
     added together with an example in `examples/`.
   - **Steps:** `parser.py` parses a schema, `model.py` reads it into a model that does not depend
-    on any language, and one module per output turns the model into what its templates need:
-    `fbs.py` for the `.fbs` file and `cpp.py` for C++. `generator.py` runs the steps and `flatc`.
-    Every check runs before the first file is written, so a schema with an error writes nothing.
-  - **Command line:** `python -m pdsc --output <directory> [--flatc <flatc>] <schema.pds>...`, with
-    `src/` on the Python path. `--list-outputs` prints the files it would write, without writing.
-  - **Output:** one folder per output language: `fbs/<schema>.fbs`, and
-    `cpp/<namespace>/<schema>_pds.h`, `.cpp`, `_packing.h` and `.cpp`. With `--flatc`, flatc
-    writes `cpp/<schema>_generated.h`. The files always have `\n` line endings.
-  - **Python 3.10 or newer.** `pds_add_library()` runs `pdsc` at build time, so the code is
-    generated on every build machine. Code generated ahead of time is planned for later (see
+    on any language, and one module per output language lists the files of its folder: `fbs.py`
+    and `cpp.py`. Each file is either written from a template, or copied unchanged from `src/`.
+    `generator.py` writes the files and runs `flatc`. Every check runs before the first file is
+    written, so schemas with an error write nothing.
+  - **Command line:**
+    `python -m pdsc --library <name> --output <directory> [--flatc <flatc>] <schema.pds>...`,
+    with `src/` on the Python path. All schemas go into one library, named `<name>`. Without
+    `--flatc`, the C++ library is not complete.
+  - **Output:**
+
+    ```
+    <output>/
+    ├── fbs/
+    │   ├── pds/header.fbs                  copied from src/fbs/header.fbs
+    │   └── <schema>.fbs
+    └── cpp/
+        ├── CMakeLists.txt                  the library <name>, and the pds runtime library
+        ├── pds/                            copied from src/cpp/pds/, and header_generated.h
+        ├── <schema>_generated.h            written by flatc
+        └── <namespace>/<schema>_pds.h, .cpp, _packing.h, .cpp
+    ```
+
+    The parts of the namespace are folders. A file is only written when its contents change, so
+    running `pdsc` again only rebuilds what changed. Written files always have `\n` line endings.
+  - **Unchanging code:** the pds runtime in `src/cpp/pds/` and the header schema in `src/fbs/` are
+    normal source files. `pdsc` reads them and copies them into each library.
+  - **Python 3.10 or newer.** `pds_add_library()` runs `pdsc` when CMake configures, so the code
+    is generated on every build machine. Code generated ahead of time is planned for later (see
     Later).
   - **Lark** parses `.pds` files, with its LALR parser. The grammar is
     [src/pdsc/pds.lark](../src/pdsc/pds.lark), the one source of truth for the syntax.
@@ -59,8 +80,10 @@ pds uses the terms of its predecessor, [persistent-ds](https://github.com/Cooolr
     per language.
   - **The standard library** does the rest: `argparse`, `dataclasses`, `pathlib`, and
     `subprocess` to run `flatc`.
-  - **`flatc`** is built by CMake from the downloaded FlatBuffers source. The `flatbuffers` Python
-    package is not needed by `pdsc`, only later by the Python port.
+  - **`flatc`** is built once by `cmake/Pds.cmake` from the downloaded FlatBuffers source, when
+    CMake configures for the first time, because `pdsc` runs it then. Configure with
+    `-DPDS_FLATC_EXECUTABLE=<path to flatc>` to use an installed `flatc` instead. The `flatbuffers`
+    Python package is not needed by `pdsc`, only later by the Python port.
   - **Python virtual environment:** `cmake/Python.cmake` creates `.venv` at the repository root
     when CMake configures, and installs the packages listed in `requirements.txt` at the
     repository root into it with `pip`. The versions are pinned. The packages are installed again
@@ -74,11 +97,17 @@ pds uses the terms of its predecessor, [persistent-ds](https://github.com/Cooolr
   - **Tests:** pytest, also listed in `requirements.txt`. The tests are in `src/pdsc/tests/`, and
     `ctest` runs them when `PDS_BUILD_TESTS` is on.
 - **Runtime library:** the code shared by all generated libraries: hashes, the envelope, the storage
-  backend interface, the included backends and the built-in item types. The C++ library `pds` is
-  in `src/cpp/pds/`. It has what the generated code uses so far: hashes, the entity file with its
+  backend interface, the included backends and the built-in item types. The C++ runtime is in
+  `src/cpp/pds/`. It has what the generated code uses so far: hashes, the entity file with its
   header, the folder store, and validation.
-- **CMake function:** `pds_add_library()`, in `cmake/Pds.cmake`, runs `pdsc` and creates a static
-  library from the generated code, linked to `pds`. For example:
+  - **A copy in every library:** `pdsc` copies the runtime into the `cpp/` folder of each library,
+    as the CMake target `pds::pds`. The first library that is added to a build defines the target,
+    and the others use it, so the runtime is only built once.
+  - **Dependencies:** FlatBuffers, and xxHash or BLAKE3 for the hashes. The library uses them as
+    CMake targets when they exist, and otherwise as installed CMake packages. Each hash library
+    that is found is built in.
+- **CMake function:** `pds_add_library()`, in `cmake/Pds.cmake`, runs `pdsc` and adds the `cpp/`
+  folder of the library it writes with `add_subdirectory()`. For example:
 
   ```cmake
   pds_add_library(game SCHEMAS game.pds)
@@ -87,9 +116,9 @@ pds uses the terms of its predecessor, [persistent-ds](https://github.com/Cooolr
 
   - **`OUTPUT_DIRECTORY`:** where `pdsc` writes. The default is `<target>_generated` in the build
     folder. The examples write into their own `generated` folder instead.
-  - **Rebuilds:** `pdsc` runs again when a schema or `pdsc` itself changes. Which files it writes
-    depends on the namespace of each schema, so CMake asks `pdsc --list-outputs` when it
-    configures, and configures again when a schema changes.
+  - **When `pdsc` runs:** when CMake configures, so the `CMakeLists.txt` of the library exists
+    before `add_subdirectory()`. CMake configures again by itself when a schema, `pdsc` or the
+    code in `src/cpp/pds/` and `src/fbs/` changes.
 
 ## Design
 
@@ -452,13 +481,16 @@ ctest --test-dir build -C Debug --output-on-failure
 
 To leave out a hash library, configure with `-DPDS_WITH_XXHASH=OFF` or `-DPDS_WITH_BLAKE3=OFF`.
 
-`ctest` runs all tests: the GoogleTest tests of the C++ code and the examples, and the pytest tests
-of `pdsc`. To run only the `pdsc` tests, run pytest from `src/pdsc`, for example
-`../../.venv/bin/python -m pytest`. Configure with `-DPDS_BUILD_TESTS=OFF` to leave out the
-tests.
+`ctest` runs all tests: the GoogleTest tests of the examples, which also build and test the C++
+runtime, and the pytest tests of `pdsc`. To run only the `pdsc` tests, run pytest from
+`src/pdsc`, for example `../../.venv/bin/python -m pytest`. Configure with
+`-DPDS_BUILD_TESTS=OFF` to leave out the tests.
 
-The build writes the generated code of the examples into `examples/<example>/generated/`, which is
-ignored by git. Configure with `-DPDS_BUILD_EXAMPLES=OFF` to leave out the examples.
+The build writes the generated library of each example into `examples/<example>/generated/`, which
+is ignored by git. Configure with `-DPDS_BUILD_EXAMPLES=OFF` to leave out the examples.
+
+The first configure builds `flatc` for `pdsc`, in `build/pds_flatc/`. Configure with
+`-DPDS_FLATC_EXECUTABLE=<path to flatc>` to use an installed `flatc` instead.
 
 To use an existing Python environment instead of `.venv`, configure with
 `-DPDS_PYTHON_EXECUTABLE=<path to python>`. The packages in `requirements.txt` must already be
@@ -474,8 +506,9 @@ installed in it. pytest is only needed when the tests are on.
 | `docs/types/` | One document per planned data structure |
 | `examples/` | Example `.pds` schemas, one folder each with a test. The build writes the generated code into each folder. |
 | `src/` | Source files, one folder per language, and the generator |
-| `src/cpp/` | C++ implementation |
-| `src/cpp/pds/` | The C++ runtime library `pds` |
+| `src/cpp/` | C++ code that `pdsc` copies into the libraries it generates |
+| `src/cpp/pds/` | The C++ runtime library, which `pdsc` copies into each library it generates |
+| `src/fbs/` | The header schema of entity files, which `pdsc` copies into each library |
 | `src/pdsc/` | The generator `pdsc`, in Python, with its grammar `pds.lark` |
 | `src/pdsc/templates/` | The Jinja2 templates of `pdsc`, one folder per output language |
 | `src/pdsc/tests/` | Tests of `pdsc`, run with pytest |

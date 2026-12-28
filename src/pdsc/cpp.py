@@ -1,19 +1,28 @@
-"""The C++ output of a .pds schema: the classes X, XEdit and XView, and Pack().
+"""The C++ output: a self-contained CMake library in the folder cpp/.
 
-This module lists the output files and makes what their templates need; generator.py writes them.
-For a schema <schema>.pds, the files are below cpp/<namespace>/, where the parts of the namespace
-are folders:
-    <schema>_pds.h, .cpp      the classes of each entity
-    <schema>_packing.h, .cpp  the Pack() function of each entity
+    cpp/CMakeLists.txt                          the library, and the pds runtime library
+    cpp/pds/                                    the pds runtime, copied from src/cpp/pds/
+    cpp/pds/header_generated.h                  written by flatc from fbs/pds/header.fbs
+    cpp/<schema>_generated.h                    written by flatc from fbs/<schema>.fbs
+    cpp/<namespace>/<schema>_pds.h, .cpp        the classes X, XEdit and XView of each entity
+    cpp/<namespace>/<schema>_packing.h, .cpp    the Pack() function of each entity
 
-The FlatBuffers code, cpp/<schema>_generated.h, is written by flatc. See generator.py.
+The parts of the namespace are folders. The library only needs FlatBuffers, and xxHash or BLAKE3.
 """
 
 import dataclasses
 import pathlib
+import re
 
+from pdsc import fbs
 from pdsc import model
+from pdsc.errors import GenerationError
 from pdsc.errors import SchemaError
+from pdsc.outputs import CopiedFile
+from pdsc.outputs import RenderedFile
+from pdsc.outputs import SourceDirectory
+
+RuntimeDirectory = SourceDirectory / "cpp" / "pds"
 
 # Field names that would give a C++ method with the same name as a member of the generated classes
 ReservedFieldNames = {
@@ -21,13 +30,16 @@ ReservedFieldNames = {
     "validate", "validate_stored",
 }
 
-# Which template writes which file, below cpp/<namespace>/
-TemplateFileNames = {
+# Which template writes which file of each schema, below cpp/<namespace>/
+SchemaTemplateFileNames = {
     "cpp/pds.h.jinja": "{Stem}_pds.h",
     "cpp/pds.cpp.jinja": "{Stem}_pds.cpp",
     "cpp/packing.h.jinja": "{Stem}_packing.h",
     "cpp/packing.cpp.jinja": "{Stem}_packing.cpp",
 }
+
+# A library name must work as a CMake target name
+LibraryNamePattern = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
 
 @dataclasses.dataclass
@@ -97,26 +109,70 @@ def MakeEntity(Entity: model.Entity) -> CppEntity:
 
 
 def GetIncludeDirectory(Schema: model.Schema) -> str:
-    """Returns the folder of the generated files below cpp/: the parts of the namespace."""
+    """Returns the folder of the files of a schema below cpp/: the parts of the namespace."""
     return "/".join(Schema.NamespaceParts)
 
 
-def GetOutputFiles(Schema: model.Schema, OutputDirectory: pathlib.Path) -> dict[str, pathlib.Path]:
-    """Returns the file that each template writes."""
-    CppDirectory = OutputDirectory / "cpp" / GetIncludeDirectory(Schema)
-    return {
-        Template: CppDirectory / FileName.format(Stem=Schema.Stem)
-        for Template, FileName in TemplateFileNames.items()
-    }
+def GetFlatcRuns(Schemas: list[model.Schema], OutputDirectory: pathlib.Path) -> list[tuple]:
+    """Returns each .fbs file that flatc compiles, with the folder it writes the C++ code to."""
+    CppDirectory = OutputDirectory / "cpp"
+    Runs = [(fbs.GetHeaderFile(OutputDirectory), CppDirectory / "pds")]
+    Runs += [(fbs.GetSchemaFile(Schema, OutputDirectory), CppDirectory) for Schema in Schemas]
+    return Runs
 
 
-def MakeContext(Schema: model.Schema) -> dict:
-    """Returns what the C++ templates need. Raises SchemaError for names C++ cannot use."""
-    return {
-        "SchemaFileName": Schema.FileName,
-        "Stem": Schema.Stem,
-        "Namespace": Schema.Namespace,
-        "CppNamespace": "::".join(Schema.NamespaceParts),
-        "IncludeDirectory": GetIncludeDirectory(Schema),
-        "Entities": [MakeEntity(Entity) for Entity in Schema.Entities],
+def MakeFiles(
+    Schemas: list[model.Schema],
+    LibraryName: str,
+    OutputDirectory: pathlib.Path,
+) -> list[RenderedFile | CopiedFile]:
+    """Returns every file of the cpp/ folder, except the files that flatc writes.
+
+    Raises SchemaError for names that C++ cannot use.
+    """
+    if not LibraryNamePattern.fullmatch(LibraryName):
+        raise GenerationError(
+            f"the library name '{LibraryName}' must be letters, digits and _, and not start "
+            "with a digit")
+
+    CppDirectory = OutputDirectory / "cpp"
+    Files: list[RenderedFile | CopiedFile] = []
+
+    # The pds runtime library, copied unchanged
+    RuntimeFiles = ["pds/header_generated.h"]
+    for Source in sorted(RuntimeDirectory.iterdir()):
+        Files.append(CopiedFile(Source, CppDirectory / "pds" / Source.name))
+        RuntimeFiles.append(f"pds/{Source.name}")
+
+    # The classes and Pack() functions of the entities of each schema
+    LibraryFiles = []
+    for Schema in Schemas:
+        try:
+            Entities = [MakeEntity(Entity) for Entity in Schema.Entities]
+        except SchemaError as Error:
+            raise SchemaError(f"{Schema.SourceFile}: {Error}") from None
+
+        Context = {
+            "SchemaFileName": Schema.FileName,
+            "Stem": Schema.Stem,
+            "Namespace": Schema.Namespace,
+            "CppNamespace": "::".join(Schema.NamespaceParts),
+            "IncludeDirectory": GetIncludeDirectory(Schema),
+            "Entities": Entities,
+        }
+        LibraryFiles.append(f"{Schema.Stem}_generated.h")
+        for Template, FileNamePattern in SchemaTemplateFileNames.items():
+            FileName = f"{GetIncludeDirectory(Schema)}/{FileNamePattern.format(Stem=Schema.Stem)}"
+            Files.append(RenderedFile(Template, Context, CppDirectory / FileName))
+            LibraryFiles.append(FileName)
+
+    # The CMake file of the library
+    Context = {
+        "SchemaFileNames": [Schema.FileName for Schema in Schemas],
+        "LibraryName": LibraryName,
+        "RuntimeFiles": sorted(RuntimeFiles),
+        "LibraryFiles": LibraryFiles,
     }
+    Files.append(RenderedFile("cpp/CMakeLists.txt.jinja", Context, CppDirectory / "CMakeLists.txt"))
+
+    return Files

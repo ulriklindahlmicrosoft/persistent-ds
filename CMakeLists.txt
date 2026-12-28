@@ -25,7 +25,7 @@ include(cmake/Dependencies.cmake)
 # Create the Python virtual environment, for the generator pdsc and its tests
 include(cmake/Python.cmake)
 
-# pds_add_library(), which runs pdsc and builds the generated code
+# pds_add_library(), which runs pdsc and adds the library it generates
 include(cmake/Pds.cmake)
 
 # Turns on the compiler warnings used for the code of pds
@@ -37,7 +37,6 @@ function(pds_set_warnings Target)
     endif()
 endfunction()
 
-add_subdirectory(src/cpp)
 add_subdirectory(src/pdsc)
 
 if(PDS_BUILD_EXAMPLES)

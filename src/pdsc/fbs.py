@@ -1,14 +1,20 @@
-"""The FlatBuffers schema output of a .pds schema: fbs/<schema>.fbs.
+"""The FlatBuffers output: a self-contained folder fbs/ with every schema of a library.
 
-This module lists the output file and makes what its template needs; generator.py writes it.
-The .fbs file defines how the entities are stored. Any FlatBuffers implementation, such as flatc,
-can use it to read pds files without pds.
+    fbs/pds/header.fbs  the header of every entity file, copied from src/fbs/header.fbs
+    fbs/<schema>.fbs    the tables of the entities of each .pds schema
+
+With these files, any FlatBuffers implementation, such as flatc, can read pds files without pds.
 """
 
 import dataclasses
 import pathlib
 
 from pdsc import model
+from pdsc.outputs import CopiedFile
+from pdsc.outputs import RenderedFile
+from pdsc.outputs import SourceDirectory
+
+HeaderSchema = SourceDirectory / "fbs" / "header.fbs"
 
 # The FlatBuffers type of each supported element type, in the None container
 FbsElementTypes = {
@@ -34,9 +40,14 @@ class FbsTable:
     Fields: list[FbsField]
 
 
-def GetOutputFiles(Schema: model.Schema, OutputDirectory: pathlib.Path) -> dict[str, pathlib.Path]:
-    """Returns the file that each template writes: only the .fbs file."""
-    return {"fbs/schema.fbs.jinja": OutputDirectory / "fbs" / f"{Schema.Stem}.fbs"}
+def GetHeaderFile(OutputDirectory: pathlib.Path) -> pathlib.Path:
+    """Returns the path of the copied header schema."""
+    return OutputDirectory / "fbs" / "pds" / "header.fbs"
+
+
+def GetSchemaFile(Schema: model.Schema, OutputDirectory: pathlib.Path) -> pathlib.Path:
+    """Returns the path of the .fbs file of a schema."""
+    return OutputDirectory / "fbs" / f"{Schema.Stem}.fbs"
 
 
 def MakeTable(Entity: model.Entity) -> FbsTable:
@@ -52,10 +63,23 @@ def MakeTable(Entity: model.Entity) -> FbsTable:
     return FbsTable(Name=Entity.Name, Description=Entity.Description, Fields=Fields)
 
 
-def MakeContext(Schema: model.Schema) -> dict:
-    """Returns what the .fbs template needs."""
-    return {
-        "SchemaFileName": Schema.FileName,
-        "Namespace": Schema.Namespace,
-        "Tables": [MakeTable(Entity) for Entity in Schema.Entities],
-    }
+def MakeFiles(
+    Schemas: list[model.Schema],
+    LibraryName: str,
+    OutputDirectory: pathlib.Path,
+) -> list[RenderedFile | CopiedFile]:
+    """Returns every file of the fbs/ folder."""
+    Files: list[RenderedFile | CopiedFile] = [
+        CopiedFile(HeaderSchema, GetHeaderFile(OutputDirectory)),
+    ]
+
+    for Schema in Schemas:
+        Context = {
+            "SchemaFileName": Schema.FileName,
+            "Namespace": Schema.Namespace,
+            "Tables": [MakeTable(Entity) for Entity in Schema.Entities],
+        }
+        OutputFile = GetSchemaFile(Schema, OutputDirectory)
+        Files.append(RenderedFile("fbs/schema.fbs.jinja", Context, OutputFile))
+
+    return Files

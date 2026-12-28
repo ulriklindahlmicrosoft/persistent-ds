@@ -6,9 +6,11 @@
 # Targets:
 #   GTest::gtest_main          GoogleTest, only when PDS_BUILD_TESTS is on
 #   flatbuffers::flatbuffers   FlatBuffers runtime library
-#   flatbuffers::flatc         FlatBuffers schema compiler
 #   xxHash::xxhash             xxHash, header-only, only when PDS_WITH_XXHASH is on
 #   BLAKE3::blake3             BLAKE3, only when PDS_WITH_BLAKE3 is on
+#
+# The FlatBuffers source is also used by cmake/Pds.cmake, which builds the schema compiler flatc
+# from it when CMake configures, because pdsc runs flatc then.
 
 include_guard(GLOBAL)
 
@@ -40,8 +42,9 @@ FetchContent_Declare(flatbuffers
     DOWNLOAD_EXTRACT_TIMESTAMP ON
 )
 
-# Build only the runtime library and the schema compiler, and never install them
+# Build only the runtime library, and never install it. flatc is built by cmake/Pds.cmake.
 set(FLATBUFFERS_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(FLATBUFFERS_BUILD_FLATC OFF CACHE BOOL "" FORCE)
 set(FLATBUFFERS_BUILD_FLATHASH OFF CACHE BOOL "" FORCE)
 set(FLATBUFFERS_INSTALL OFF CACHE BOOL "" FORCE)
 
@@ -49,9 +52,8 @@ FetchContent_MakeAvailable(flatbuffers)
 
 # The same target names as the installed FlatBuffers package
 add_library(flatbuffers::flatbuffers ALIAS flatbuffers)
-add_executable(flatbuffers::flatc ALIAS flatc)
 
-set_target_properties(flatbuffers flatc PROPERTIES FOLDER "external/flatbuffers")
+set_target_properties(flatbuffers PROPERTIES FOLDER "external/flatbuffers")
 
 # xxHash, for xxh3-128 hashes
 if(PDS_WITH_XXHASH)

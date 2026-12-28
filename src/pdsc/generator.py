@@ -1,11 +1,13 @@
-"""Runs the steps of pdsc for one .pds schema: parse, read the model, write each output, run flatc.
+"""Runs the steps of pdsc for the schemas of one library: parse, read the models, write each
+output language, and run flatc.
 
-Every output language writes below its own folder of the output directory: fbs/, cpp/, and later
+Every output language is a self-contained folder of the output directory: fbs/, cpp/, and later
 python/, csharp/ and rust/.
 """
 
 import pathlib
 import subprocess
+import tempfile
 
 import jinja2
 
@@ -14,13 +16,17 @@ from pdsc import fbs
 from pdsc import model
 from pdsc import parser
 from pdsc.errors import GenerationError
+from pdsc.errors import SchemaError
+from pdsc.outputs import CopiedFile
+from pdsc.outputs import RenderedFile
+from pdsc.outputs import WriteIfChanged
 
 TemplateDirectory = pathlib.Path(__file__).resolve().parent / "templates"
 
-# The output languages, each with its functions GetOutputFiles() and MakeContext()
+# The output languages, each with its function MakeFiles()
 Languages = [fbs, cpp]
 
-# The options of flatc for C++. The pds runtime compiles its own schemas with the same options.
+# The options of flatc for C++
 FlatcCppOptions = ["--cpp", "--cpp-std", "c++17", "--scoped-enums", "--gen-compare"]
 
 
@@ -28,58 +34,37 @@ def ReadSchemaFile(SchemaFile: pathlib.Path) -> model.Schema:
     """Parses a .pds file, and returns its model."""
     Text = SchemaFile.read_text(encoding="utf-8")
     Tree = parser.ParseSchema(Text)
-    return model.ReadSchema(Tree, SchemaFile.name)
+    return model.ReadSchema(Tree, SchemaFile)
 
 
-def GetFlatcOutputFiles(Schema: model.Schema, OutputDirectory: pathlib.Path) -> list[pathlib.Path]:
-    """Returns the files that flatc writes for a schema."""
-    return [OutputDirectory / "cpp" / f"{Schema.Stem}_generated.h"]
+def ReadSchemaFiles(SchemaFiles: list[pathlib.Path]) -> list[model.Schema]:
+    """Reads the schemas of one library, and checks that they fit together."""
+    Schemas = []
+    for SchemaFile in SchemaFiles:
+        try:
+            Schemas.append(ReadSchemaFile(SchemaFile))
+        except SchemaError as Error:
+            raise SchemaError(f"{SchemaFile}: {Error}") from None
+
+    # The output files are named after the schema files
+    Stems = [Schema.Stem for Schema in Schemas]
+    for Stem in Stems:
+        if Stems.count(Stem) > 1:
+            raise SchemaError(f"more than one schema file is named '{Stem}.pds'")
+
+    # Every entity must have its own fully qualified name
+    FullNames = [
+        f"{Schema.Namespace}.{Entity.Name}" for Schema in Schemas for Entity in Schema.Entities
+    ]
+    for FullName in FullNames:
+        if FullNames.count(FullName) > 1:
+            raise SchemaError(f"more than one schema has the entity '{FullName}'")
+
+    return Schemas
 
 
-def ListOutputFiles(
-    Schema: model.Schema,
-    OutputDirectory: pathlib.Path,
-    RunsFlatc: bool,
-) -> list[pathlib.Path]:
-    """Returns every file that Generate() writes for a schema."""
-    Files = []
-    for Language in Languages:
-        Files += Language.GetOutputFiles(Schema, OutputDirectory).values()
-    if RunsFlatc:
-        Files += GetFlatcOutputFiles(Schema, OutputDirectory)
-    return Files
-
-
-def RunFlatc(FlatcFile: pathlib.Path, Schema: model.Schema, OutputDirectory: pathlib.Path) -> None:
-    """Runs flatc on the .fbs file of a schema, and writes its C++ code to cpp/."""
-    FbsFile = fbs.GetOutputFiles(Schema, OutputDirectory)["fbs/schema.fbs.jinja"]
-    Command = [str(FlatcFile), *FlatcCppOptions, "-o", str(OutputDirectory / "cpp"), str(FbsFile)]
-    Result = subprocess.run(Command, capture_output=True, text=True)
-    if Result.returncode != 0:
-        Output = (Result.stdout + Result.stderr).rstrip()
-        raise GenerationError(f"flatc failed on {FbsFile}:\n{Output}")
-
-
-def Generate(
-    SchemaFile: pathlib.Path,
-    OutputDirectory: pathlib.Path,
-    FlatcFile: pathlib.Path | None,
-) -> list[pathlib.Path]:
-    """Writes every output of a .pds file, and returns the files written.
-
-    Every check runs before the first file is written, so a schema with an error writes nothing.
-    flatc is only run when FlatcFile is given.
-    """
-    Schema = ReadSchemaFile(SchemaFile)
-
-    # Make the context of every template first, which checks the schema for each language
-    Renders = []
-    for Language in Languages:
-        Context = Language.MakeContext(Schema)
-        for Template, OutputFile in Language.GetOutputFiles(Schema, OutputDirectory).items():
-            Renders.append((Template, Context, OutputFile))
-
-    # Write the files. The line endings are always \n, so the files are the same on every system.
+def WriteFiles(Files: list[RenderedFile | CopiedFile]) -> None:
+    """Writes rendered and copied files. The line endings of rendered files are always \\n."""
     Environment = jinja2.Environment(
         loader=jinja2.FileSystemLoader(TemplateDirectory),
         undefined=jinja2.StrictUndefined,
@@ -87,12 +72,50 @@ def Generate(
         lstrip_blocks=True,
         keep_trailing_newline=True,
     )
-    for Template, Context, OutputFile in Renders:
-        OutputFile.parent.mkdir(parents=True, exist_ok=True)
-        Contents = Environment.get_template(Template).render(Context)
-        OutputFile.write_text(Contents, encoding="utf-8", newline="\n")
+    for File in Files:
+        if isinstance(File, CopiedFile):
+            WriteIfChanged(File.Path, File.Source.read_bytes())
+        else:
+            Contents = Environment.get_template(File.Template).render(File.Context)
+            WriteIfChanged(File.Path, Contents.encode("utf-8"))
+
+
+def RunFlatc(FlatcFile: pathlib.Path, FbsFile: pathlib.Path, CppDirectory: pathlib.Path) -> None:
+    """Runs flatc on a .fbs file, and writes the C++ code that changed to a folder.
+
+    flatc writes to a temporary folder first, so files that did not change keep their time.
+    """
+    with tempfile.TemporaryDirectory() as TemporaryDirectory:
+        Command = [str(FlatcFile), *FlatcCppOptions, "-o", TemporaryDirectory, str(FbsFile)]
+        Result = subprocess.run(Command, capture_output=True, text=True)
+        if Result.returncode != 0:
+            Output = (Result.stdout + Result.stderr).rstrip()
+            raise GenerationError(f"flatc failed on {FbsFile}:\n{Output}")
+
+        for Written in sorted(pathlib.Path(TemporaryDirectory).iterdir()):
+            WriteIfChanged(CppDirectory / Written.name, Written.read_bytes())
+
+
+def Generate(
+    SchemaFiles: list[pathlib.Path],
+    LibraryName: str,
+    OutputDirectory: pathlib.Path,
+    FlatcFile: pathlib.Path | None,
+) -> None:
+    """Writes the library of one or more .pds files, with one folder per output language.
+
+    Every check runs before the first file is written, so schemas with an error write nothing.
+    flatc is only run when FlatcFile is given; without it, the C++ library is not complete.
+    """
+    Schemas = ReadSchemaFiles(SchemaFiles)
+
+    # Make every file first, which checks the schemas for each language
+    Files: list[RenderedFile | CopiedFile] = []
+    for Language in Languages:
+        Files += Language.MakeFiles(Schemas, LibraryName, OutputDirectory)
+
+    WriteFiles(Files)
 
     if FlatcFile is not None:
-        RunFlatc(FlatcFile, Schema, OutputDirectory)
-
-    return ListOutputFiles(Schema, OutputDirectory, RunsFlatc=FlatcFile is not None)
+        for FbsFile, CppDirectory in cpp.GetFlatcRuns(Schemas, OutputDirectory):
+            RunFlatc(FlatcFile, FbsFile, CppDirectory)
