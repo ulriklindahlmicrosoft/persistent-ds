@@ -2,6 +2,7 @@ cmake_minimum_required(VERSION 3.30)
 project(pds VERSION 0.1.0 DESCRIPTION "Persistent Data Storage" LANGUAGES CXX)
 
 option(PDS_BUILD_TESTS "Download GoogleTest and build the tests" ${PROJECT_IS_TOP_LEVEL})
+option(PDS_BUILD_EXAMPLES "Generate and build the examples in examples/" ${PROJECT_IS_TOP_LEVEL})
 
 # Hash libraries to build in. Hashes are stored as multihashes, so they name their algorithm.
 # The hash used for new objects is chosen at run time, from the ones built in.
@@ -24,5 +25,21 @@ include(cmake/Dependencies.cmake)
 # Create the Python virtual environment, for the generator pdsc and its tests
 include(cmake/Python.cmake)
 
+# pds_add_library(), which runs pdsc and builds the generated code
+include(cmake/Pds.cmake)
+
+# Turns on the compiler warnings used for the code of pds
+function(pds_set_warnings Target)
+    if(MSVC)
+        target_compile_options(${Target} PRIVATE /W4 /permissive-)
+    else()
+        target_compile_options(${Target} PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+endfunction()
+
 add_subdirectory(src/cpp)
 add_subdirectory(src/pdsc)
+
+if(PDS_BUILD_EXAMPLES)
+    add_subdirectory(examples)
+endif()

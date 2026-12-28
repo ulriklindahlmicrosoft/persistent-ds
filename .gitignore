@@ -9,6 +9,9 @@
 __pycache__/
 .pytest_cache/
 
+# The code that the build generates for each example
+/examples/*/generated/
+
 # Throw-away experiments, not part of the project
 /experiment/
 

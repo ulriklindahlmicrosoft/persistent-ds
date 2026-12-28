@@ -6,18 +6,15 @@ import re
 import lark
 import pytest
 
+from pdsc import parser
+
 PdscDirectory = pathlib.Path(__file__).resolve().parent.parent
 RepositoryDirectory = PdscDirectory.parent.parent
 DocsDirectory = RepositoryDirectory / "docs"
+ExamplesDirectory = RepositoryDirectory / "examples"
 
 # A fenced code block marked as pds, possibly indented, for example inside a list
 PdsBlockPattern = re.compile(r"^( *)```pds\n(.*?)^\1```", re.DOTALL | re.MULTILINE)
-
-
-def LoadParser():
-    """Returns a parser for .pds files, set up the way pdsc uses the grammar."""
-    Grammar = (PdscDirectory / "pds.lark").read_text(encoding="utf-8")
-    return lark.Lark(Grammar, parser="lalr")
 
 
 def FindDocumentationExamples():
@@ -36,7 +33,7 @@ def FindDocumentationExamples():
 
 @pytest.fixture(scope="module")
 def Parser():
-    return LoadParser()
+    return parser.LoadParser()
 
 
 DocumentationExamples = FindDocumentationExamples()
@@ -54,6 +51,23 @@ def TestDocumentationHasExamples():
 )
 def TestDocumentationExampleParses(Parser, Text):
     Parser.parse(Text)
+
+
+ExampleSchemas = sorted(ExamplesDirectory.rglob("*.pds"))
+
+
+def TestExamplesHaveSchemas():
+    # Guards the test below, which would pass without checking anything if no schema was found
+    assert ExampleSchemas
+
+
+@pytest.mark.parametrize(
+    "SchemaFile",
+    ExampleSchemas,
+    ids=[str(Path.relative_to(ExamplesDirectory)) for Path in ExampleSchemas],
+)
+def TestExampleSchemaParses(Parser, SchemaFile):
+    Parser.parse(SchemaFile.read_text(encoding="utf-8"))
 
 
 ValidSchemas = {
@@ -100,7 +114,8 @@ def TestValidSchemaParses(Parser, Text):
 
 InvalidSchemas = {
     "type name with _": "namespace test; item Tex_Set { a: U32; }",
-    "value type as ItemTable value": "namespace test; item A { t: ItemTable<String, Vector<U32>>; }",
+    "value type as ItemTable value":
+        "namespace test; item A { t: ItemTable<String, Vector<U32>>; }",
     "upper case field name": "namespace test; item A { Count: U32; }",
     "unknown attribute": "namespace test; item A { a: U32 (color); }",
     "container of items": "namespace test; item B { x: U32; } item A { a: Vector<B>; }",

@@ -37,7 +37,19 @@ pds uses the terms of its predecessor, [persistent-ds](https://github.com/Cooolr
 
   Users write their schemas in the pds schema language, in `.pds` files (see Schema input).
 
-  The generator is planned in Python:
+  The generator is written in Python, in `src/pdsc/`:
+  - **Status:** `pdsc` supports entities in one namespace, with fields of one `String`. Anything
+    else in a schema stops with an error that says it is not supported yet. Each new feature is
+    added together with an example in `examples/`.
+  - **Steps:** `parser.py` parses a schema, `model.py` reads it into a model that does not depend
+    on any language, and one module per output turns the model into what its templates need:
+    `fbs.py` for the `.fbs` file and `cpp.py` for C++. `generator.py` runs the steps and `flatc`.
+    Every check runs before the first file is written, so a schema with an error writes nothing.
+  - **Command line:** `python -m pdsc --output <directory> [--flatc <flatc>] <schema.pds>...`, with
+    `src/` on the Python path. `--list-outputs` prints the files it would write, without writing.
+  - **Output:** one folder per output language: `fbs/<schema>.fbs`, and
+    `cpp/<namespace>/<schema>_pds.h`, `.cpp`, `_packing.h` and `.cpp`. With `--flatc`, flatc
+    writes `cpp/<schema>_generated.h`. The files always have `\n` line endings.
   - **Python 3.10 or newer.** `pds_add_library()` runs `pdsc` at build time, so the code is
     generated on every build machine. Code generated ahead of time is planned for later (see
     Later).
@@ -62,14 +74,22 @@ pds uses the terms of its predecessor, [persistent-ds](https://github.com/Cooolr
   - **Tests:** pytest, also listed in `requirements.txt`. The tests are in `src/pdsc/tests/`, and
     `ctest` runs them when `PDS_BUILD_TESTS` is on.
 - **Runtime library:** the code shared by all generated libraries: hashes, the envelope, the storage
-  backend interface, the included backends and the built-in item types.
-- **CMake function:** `pds_add_library()` runs `pdsc` and creates a library target from the
-  generated code, for example:
+  backend interface, the included backends and the built-in item types. The C++ library `pds` is
+  in `src/cpp/pds/`. It has what the generated code uses so far: hashes, the entity file with its
+  header, the folder store, and validation.
+- **CMake function:** `pds_add_library()`, in `cmake/Pds.cmake`, runs `pdsc` and creates a static
+  library from the generated code, linked to `pds`. For example:
 
   ```cmake
   pds_add_library(game SCHEMAS game.pds)
   target_link_libraries(mygame PRIVATE game)
   ```
+
+  - **`OUTPUT_DIRECTORY`:** where `pdsc` writes. The default is `<target>_generated` in the build
+    folder. The examples write into their own `generated` folder instead.
+  - **Rebuilds:** `pdsc` runs again when a schema or `pdsc` itself changes. Which files it writes
+    depends on the namespace of each schema, so CMake asks `pdsc --list-outputs` when it
+    configures, and configures again when a schema changes.
 
 ## Design
 
@@ -432,10 +452,13 @@ ctest --test-dir build -C Debug --output-on-failure
 
 To leave out a hash library, configure with `-DPDS_WITH_XXHASH=OFF` or `-DPDS_WITH_BLAKE3=OFF`.
 
-`ctest` runs all tests: the GoogleTest tests of the C++ code, and the pytest tests of `pdsc`. To
-run only the `pdsc` tests, run pytest from `src/pdsc`, for example
+`ctest` runs all tests: the GoogleTest tests of the C++ code and the examples, and the pytest tests
+of `pdsc`. To run only the `pdsc` tests, run pytest from `src/pdsc`, for example
 `../../.venv/bin/python -m pytest`. Configure with `-DPDS_BUILD_TESTS=OFF` to leave out the
 tests.
+
+The build writes the generated code of the examples into `examples/<example>/generated/`, which is
+ignored by git. Configure with `-DPDS_BUILD_EXAMPLES=OFF` to leave out the examples.
 
 To use an existing Python environment instead of `.venv`, configure with
 `-DPDS_PYTHON_EXECUTABLE=<path to python>`. The packages in `requirements.txt` must already be
@@ -445,11 +468,14 @@ installed in it. pytest is only needed when the tests are on.
 
 | Folder | Contents |
 |--------|----------|
-| `cmake/` | CMake support files |
+| `cmake/` | CMake support files, including `pds_add_library()` in `Pds.cmake` |
 | `docs/` | Documentation |
 | `docs/language/` | Documentation of the pds schema language |
 | `docs/types/` | One document per planned data structure |
+| `examples/` | Example `.pds` schemas, one folder each with a test. The build writes the generated code into each folder. |
 | `src/` | Source files, one folder per language, and the generator |
 | `src/cpp/` | C++ implementation |
-| `src/pdsc/` | The generator `pdsc`, in Python, and its grammar `pds.lark` |
+| `src/cpp/pds/` | The C++ runtime library `pds` |
+| `src/pdsc/` | The generator `pdsc`, in Python, with its grammar `pds.lark` |
+| `src/pdsc/templates/` | The Jinja2 templates of `pdsc`, one folder per output language |
 | `src/pdsc/tests/` | Tests of `pdsc`, run with pytest |

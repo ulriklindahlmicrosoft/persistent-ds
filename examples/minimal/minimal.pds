@@ -1,0 +1,10 @@
+// The smallest useful schema: one entity with one String field.
+
+namespace minimal;
+
+/// A thing with a name.
+entity Named
+{
+    /// The name of the thing.
+    name: String;
+}

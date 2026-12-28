@@ -1,0 +1,33 @@
+// The header at the start of every pds entity file. It is a size-prefixed FlatBuffer.
+// This schema belongs to pds: graph walks only need this file, not the entity schemas.
+
+namespace pds.fbs;
+
+// A hash in the multihash format: the algorithm code, the digest length and the digest.
+// shortcut: defined here until pds has its schema of element types, where it then moves.
+table Hash
+{
+    multihash: [ubyte];
+}
+
+table Header
+{
+    // Version of the pds storage format that the whole file is written in. Readers reject versions
+    // they do not know. 0 is the default, so a missing version reads as 0 and is rejected.
+    format_version: uint;
+
+    // Fully qualified type name of the entity: "<namespace>.<Entity>".
+    payload_type: string;
+
+    // Hashes of all entities that the entity references, sorted by their bytes, without duplicates.
+    references: [Hash];
+
+    // The item id counter of the entity.
+    item_id_counter: ulong;
+}
+
+root_type Header;
+
+// Marks a file as a pds entity file. It is stored at bytes 8 to 11 of the file, after the size
+// prefix and the root offset.
+file_identifier "PDSE";
