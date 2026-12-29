@@ -78,13 +78,16 @@ def TestLibraryHasOneFolderPerLanguage(SceneLibrary):
     Runtime = {f"cpp/pds/{Path.name}" for Path in (SourceDirectory / "cpp" / "pds").iterdir()}
 
     assert ListFiles(SceneLibrary) == Runtime | {
+        "fbs/.pdsc_files",
+        "cpp/.pdsc_files",
         "fbs/pds/header.fbs",
         "fbs/test.fbs",
         "cpp/CMakeLists.txt",
-        "cpp/game/world/test_pds.h",
-        "cpp/game/world/test_pds.cpp",
-        "cpp/game/world/test_packing.h",
-        "cpp/game/world/test_packing.cpp",
+        "cpp/cmake/PdsDependencies.cmake",
+        "cpp/game/world/Scene.h",
+        "cpp/game/world/Scene.cpp",
+        "cpp/game/world_packing/ScenePacking.h",
+        "cpp/game/world_packing/ScenePacking.cpp",
     }
 
 
@@ -95,6 +98,10 @@ def TestUnchangingCodeIsCopiedFromSource(SceneLibrary):
     HeaderSchema = SourceDirectory / "fbs" / "header.fbs"
     assert (SceneLibrary / "fbs" / "pds" / "header.fbs").read_bytes() == HeaderSchema.read_bytes()
 
+    Dependencies = SourceDirectory / "cpp" / "cmake" / "PdsDependencies.cmake"
+    CopiedDependencies = SceneLibrary / "cpp" / "cmake" / "PdsDependencies.cmake"
+    assert CopiedDependencies.read_bytes() == Dependencies.read_bytes()
+
 
 def TestCMakeFileListsEveryCppFile(SceneLibrary):
     CppDirectory = SceneLibrary / "cpp"
@@ -103,9 +110,10 @@ def TestCMakeFileListsEveryCppFile(SceneLibrary):
     assert ReadCMakeFiles(CppDirectory / "CMakeLists.txt") == CodeFiles | FlatcFileNames
 
 
-def TestCMakeFileNamesTheLibraryTarget(SceneLibrary):
+def TestCMakeFileIsAProjectThatNamesTheLibraryTarget(SceneLibrary):
     Text = (SceneLibrary / "cpp" / "CMakeLists.txt").read_text(encoding="utf-8")
 
+    assert "project(scene LANGUAGES CXX)" in Text
     assert "add_library(scene STATIC" in Text
     assert "target_link_libraries(scene PUBLIC pds::pds)" in Text
 
@@ -137,6 +145,135 @@ def TestLibraryWithFlatcHasEveryListedFile(tmp_path):
         assert (CppDirectory / FileName).is_file(), FileName
 
 
+def TestEveryEntityHasItsOwnFiles(tmp_path):
+    Text = "namespace a; entity A { name: String; } entity B { name: String; }"
+    SchemaFile = WriteSchema(tmp_path, Text)
+
+    generator.Generate(
+        [SchemaFile], "a", tmp_path / "output", FlatcFile=None, LanguageNames=["cpp"])
+
+    CppFiles = ListFiles(tmp_path / "output" / "cpp")
+    for Entity in ("A", "B"):
+        assert {f"a/{Entity}.h", f"a/{Entity}.cpp"} <= CppFiles
+        assert {f"a_packing/{Entity}Packing.h", f"a_packing/{Entity}Packing.cpp"} <= CppFiles
+
+
+@NeedsFlatc
+def TestQuotedIncludesAreInTheSameFolder(tmp_path):
+    # Includes through the include directory use <>, and "" only names a file in the same folder
+    SchemaFile = WriteSchema(tmp_path, "namespace game.world; entity Scene { name: String; }")
+    OutputDirectory = tmp_path / "output"
+    generator.Generate([SchemaFile], "scene", OutputDirectory, FlatcFile, LanguageNames=["cpp"])
+
+    for CodeFile in (OutputDirectory / "cpp").rglob("*"):
+        # flatc writes its own include style
+        if CodeFile.suffix not in (".h", ".cpp") or CodeFile.name.endswith("_generated.h"):
+            continue
+        Text = CodeFile.read_text(encoding="utf-8")
+        for Included in re.findall(r'^#include "([^"]+)"', Text, flags=re.MULTILINE):
+            assert (CodeFile.parent / Included).is_file(), f"{CodeFile.name}: {Included}"
+
+
+def TestFilesThatAreNoLongerWrittenAreRemoved(tmp_path):
+    OutputDirectory = tmp_path / "output"
+    SchemaFile = WriteSchema(tmp_path, "namespace a; entity Old { name: String; }")
+    generator.Generate([SchemaFile], "a", OutputDirectory, FlatcFile=None)
+
+    # A file that pdsc did not write, such as a build folder, must be kept
+    OwnFile = OutputDirectory / "cpp" / "build" / "keep.txt"
+    OwnFile.parent.mkdir()
+    OwnFile.write_text("not written by pdsc", encoding="utf-8")
+
+    WriteSchema(tmp_path, "namespace b; entity New { name: String; }")
+    generator.Generate([SchemaFile], "a", OutputDirectory, FlatcFile=None)
+
+    CppFiles = ListFiles(OutputDirectory / "cpp")
+    assert "b/New.h" in CppFiles
+    assert not any(Name.startswith(("a/", "a_packing/")) for Name in CppFiles)
+    assert not (OutputDirectory / "cpp" / "a").exists()
+    assert OwnFile.is_file()
+
+
+def TestLibraryWithoutTestsHasNoTests(SceneLibrary):
+    Text = (SceneLibrary / "cpp" / "CMakeLists.txt").read_text(encoding="utf-8")
+
+    assert not (SceneLibrary / "cpp" / "tests").exists()
+    assert "GTest" not in Text
+
+
+@pytest.fixture
+def SceneLibraryWithTests(tmp_path) -> pathlib.Path:
+    """Generates the C++ library of a schema with tests, without flatc."""
+    SchemaFile = WriteSchema(
+        tmp_path, "namespace game.world; entity Scene { name: String; title: String; }")
+    OutputDirectory = tmp_path / "output"
+    generator.Generate(
+        [SchemaFile], "scene", OutputDirectory, FlatcFile=None, LanguageNames=["cpp"],
+        WithTests=True)
+    return OutputDirectory / "cpp"
+
+
+def TestTestsAreWrittenForEveryEntity(SceneLibraryWithTests):
+    StoreTest = SourceDirectory / "cpp" / "tests" / "StoreTest.h"
+    CopiedStoreTest = SceneLibraryWithTests / "tests" / "StoreTest.h"
+
+    assert CopiedStoreTest.read_bytes() == StoreTest.read_bytes()
+    assert (SceneLibraryWithTests / "tests" / "game" / "world" / "SceneTest.cpp").is_file()
+
+
+def TestTestsCheckEveryField(SceneLibraryWithTests):
+    TestFile = SceneLibraryWithTests / "tests" / "game" / "world" / "SceneTest.cpp"
+    Text = TestFile.read_text(encoding="utf-8")
+
+    assert "using GameWorldSceneTest = pds::StoreTest;" in Text
+    assert "TEST_F(GameWorldSceneTest, ChangedNameGivesANewHash)" in Text
+    assert "TEST_F(GameWorldSceneTest, ChangedTitleGivesANewHash)" in Text
+    assert 'Entity.Title() = "Test title";' in Text
+
+
+def TestCMakeFileBuildsAndRegistersTheTests(SceneLibraryWithTests):
+    Text = (SceneLibraryWithTests / "CMakeLists.txt").read_text(encoding="utf-8")
+
+    assert "add_executable(scene_tests" in Text
+    assert "target_link_libraries(scene_tests PRIVATE scene GTest::gtest_main)" in Text
+    assert "gtest_discover_tests(scene_tests)" in Text
+    assert {"tests/StoreTest.h", "tests/game/world/SceneTest.cpp"} <= ReadCMakeFiles(
+        SceneLibraryWithTests / "CMakeLists.txt")
+
+
+def TestOneLanguageWritesOnlyItsFolder(tmp_path):
+    SchemaFile = WriteSchema(tmp_path, "namespace a; entity A { name: String; }")
+    OutputDirectory = tmp_path / "output"
+
+    generator.Generate([SchemaFile], "a", OutputDirectory, FlatcFile=None, LanguageNames=["cpp"])
+
+    assert [Path.name for Path in OutputDirectory.iterdir()] == ["cpp"]
+
+
+@NeedsFlatc
+def TestCppAloneIsCompleteWithFlatc(tmp_path):
+    # flatc gets the .fbs files from a temporary folder, so the fbs/ folder is not needed
+    SchemaFile = WriteSchema(tmp_path, "namespace a; entity A { name: String; }")
+    OutputDirectory = tmp_path / "output"
+
+    generator.Generate([SchemaFile], "a", OutputDirectory, FlatcFile, LanguageNames=["cpp"])
+
+    CppDirectory = OutputDirectory / "cpp"
+    for FileName in ReadCMakeFiles(CppDirectory / "CMakeLists.txt"):
+        assert (CppDirectory / FileName).is_file(), FileName
+    assert not (OutputDirectory / "fbs").exists()
+
+
+def TestUnknownLanguageIsRejected(tmp_path):
+    SchemaFile = WriteSchema(tmp_path, "namespace a; entity A { name: String; }")
+
+    with pytest.raises(GenerationError, match="there is no output language 'cobol'"):
+        generator.Generate(
+            [SchemaFile], "a", tmp_path / "output", FlatcFile=None, LanguageNames=["cobol"])
+
+    assert not (tmp_path / "output").exists()
+
+
 def TestOneLibraryHasEverySchema(tmp_path):
     First = WriteSchema(tmp_path, "namespace a; entity A { name: String; }", "first.pds")
     Second = WriteSchema(tmp_path, "namespace b; entity B { name: String; }", "second.pds")
@@ -144,7 +281,7 @@ def TestOneLibraryHasEverySchema(tmp_path):
     generator.Generate([First, Second], "both", tmp_path / "output", FlatcFile=None)
 
     CMakeFiles = ReadCMakeFiles(tmp_path / "output" / "cpp" / "CMakeLists.txt")
-    assert {"a/first_pds.cpp", "b/second_pds.cpp"} <= CMakeFiles
+    assert {"a/A.cpp", "b/B.cpp", "a_packing/APacking.cpp", "b_packing/BPacking.cpp"} <= CMakeFiles
     assert (tmp_path / "output" / "fbs" / "second.fbs").is_file()
 
 
@@ -273,6 +410,17 @@ def TestCommandLineWritesTheLibrary(tmp_path):
 
     assert Result.returncode == 0, Result.stderr
     assert (OutputDirectory / "cpp" / "CMakeLists.txt").is_file()
+
+
+def TestCommandLineWritesTestsWhenAsked(tmp_path):
+    SchemaFile = WriteSchema(tmp_path, "namespace a; entity A { name: String; }")
+    OutputDirectory = tmp_path / "output"
+
+    Result = RunPdsc(
+        "--library", "a", "--output", str(OutputDirectory), "--tests", str(SchemaFile))
+
+    assert Result.returncode == 0, Result.stderr
+    assert (OutputDirectory / "cpp" / "tests" / "a" / "ATest.cpp").is_file()
 
 
 def TestCommandLineReportsErrorsWithTheFileName(tmp_path):

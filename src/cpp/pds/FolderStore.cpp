@@ -1,6 +1,6 @@
-#include "pds/FolderStore.h"
+#include "FolderStore.h"
 
-#include "pds/Hasher.h"
+#include "Hasher.h"
 
 #include <fstream>
 #include <string>

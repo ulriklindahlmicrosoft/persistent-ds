@@ -12,6 +12,14 @@ import pathlib
 SourceDirectory = pathlib.Path(__file__).resolve().parent.parent
 
 
+@dataclasses.dataclass(frozen=True)
+class LibraryOptions:
+    """What pdsc generates for a library, besides the code of its schemas."""
+
+    Name: str                   # the name of the library, and of its CMake target
+    WithTests: bool = False     # also write GoogleTest tests of the C++ library
+
+
 @dataclasses.dataclass
 class RenderedFile:
     """A file written from a Jinja2 template."""

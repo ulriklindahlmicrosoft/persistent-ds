@@ -11,6 +11,7 @@ import pathlib
 
 from pdsc import model
 from pdsc.outputs import CopiedFile
+from pdsc.outputs import LibraryOptions
 from pdsc.outputs import RenderedFile
 from pdsc.outputs import SourceDirectory
 
@@ -65,10 +66,10 @@ def MakeTable(Entity: model.Entity) -> FbsTable:
 
 def MakeFiles(
     Schemas: list[model.Schema],
-    LibraryName: str,
+    Library: LibraryOptions,
     OutputDirectory: pathlib.Path,
 ) -> list[RenderedFile | CopiedFile]:
-    """Returns every file of the fbs/ folder."""
+    """Returns every file of the fbs/ folder. The library options do not change it."""
     Files: list[RenderedFile | CopiedFile] = [
         CopiedFile(HeaderSchema, GetHeaderFile(OutputDirectory)),
     ]

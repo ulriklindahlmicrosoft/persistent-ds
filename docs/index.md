@@ -32,10 +32,11 @@ pds uses the terms of its predecessor, [persistent-ds](https://github.com/Cooolr
   - **`fbs/`:** the full set of FlatBuffers schemas: the header of every entity file, and the user's
     types in their FlatBuffers form. With these, any FlatBuffers implementation, such as `flatc`,
     can read pds files without pds.
-  - **`cpp/`:** a CMake library with the code that `flatc` generates from the `.fbs` files, the pds
-    code of each entity (entity references, item ids, envelope handling, hashing, and reading and
-    writing through a store), and a copy of the pds runtime library. It needs no Python, no `flatc`
-    and nothing from the pds repository.
+  - **`cpp/`:** a CMake project that builds one library: the code that `flatc` generates from the
+    `.fbs` files, the pds code of each entity (entity references, item ids, envelope handling,
+    hashing, and reading and writing through a store), and a copy of the pds runtime library. It
+    needs no Python, no `flatc` and nothing from the pds repository. It builds on its own with
+    `cmake -S cpp -B build`, and can be added to another project with `add_subdirectory()`.
   - **Later:** one folder each for Python, C# and Rust.
 
   Users write their schemas in the pds schema language, in `.pds` files (see Schema input).
@@ -49,10 +50,18 @@ pds uses the terms of its predecessor, [persistent-ds](https://github.com/Cooolr
     and `cpp.py`. Each file is either written from a template, or copied unchanged from `src/`.
     `generator.py` writes the files and runs `flatc`. Every check runs before the first file is
     written, so schemas with an error write nothing.
-  - **Command line:**
-    `python -m pdsc --library <name> --output <directory> [--flatc <flatc>] <schema.pds>...`,
-    with `src/` on the Python path. All schemas go into one library, named `<name>`. Without
-    `--flatc`, the C++ library is not complete.
+  - **Command line:** with `src/` on the Python path,
+
+    ```
+    python -m pdsc --library <name> --output <directory> [--language <language>]...
+                   [--flatc <flatc>] [--tests] <schema.pds>...
+    ```
+
+    All schemas go into one library, named `<name>`. `--language fbs` or `--language cpp` writes
+    only that folder; without it, every language is written. Without `--flatc`, the C++ project is
+    not complete. `flatc` reads the `.fbs` files from a temporary folder, so the C++ project does
+    not need the `fbs/` folder. `--tests` also writes GoogleTest tests of the C++ library (see
+    Generated tests).
   - **Output:**
 
     ```
@@ -61,14 +70,32 @@ pds uses the terms of its predecessor, [persistent-ds](https://github.com/Cooolr
     │   ├── pds/header.fbs                  copied from src/fbs/header.fbs
     │   └── <schema>.fbs
     └── cpp/
-        ├── CMakeLists.txt                  the library <name>, and the pds runtime library
+        ├── CMakeLists.txt                  the project: the library <name>, and the pds runtime
+        ├── cmake/PdsDependencies.cmake     copied from src/cpp/cmake/
         ├── pds/                            copied from src/cpp/pds/, and header_generated.h
         ├── <schema>_generated.h            written by flatc
-        └── <namespace>/<schema>_pds.h, .cpp, _packing.h, .cpp
+        ├── <namespace>/<Entity>.h, .cpp    the classes X, XEdit and XView of one entity
+        ├── <namespace>_packing/<Entity>Packing.h, .cpp
+        │                                   the Pack() function of one entity
+        └── tests/                          with --tests:
+            ├── StoreTest.h                 copied from src/cpp/tests/
+            └── <namespace>/<Entity>Test.cpp
+                                            the GoogleTest tests of one entity
     ```
 
-    The parts of the namespace are folders. A file is only written when its contents change, so
-    running `pdsc` again only rebuilds what changed. Written files always have `\n` line endings.
+    - **One pair of files per entity:** `<Entity>.h` holds `X`, `XEdit` and `XView`, which are
+      always used together. Code includes only the entities it uses.
+    - **Packing apart:** packing writes FlatBuffers, the storage format, so it is kept apart from
+      the classes that users read and edit, in a folder next to the namespace folder:
+      `minimal/Named.h` and `minimal_packing/NamedPacking.h`. The parts of the namespace are
+      folders, so `game.world` gives `game/world/` and `game/world_packing/`.
+    - **Includes:** `<>` for files found through the include directories, for example
+      `<minimal/Named.h>` and `<pds/Entity.h>`, and `""` only for a file in the same folder.
+    - **Changed files only:** a file is only written when its contents change, so running `pdsc`
+      again only rebuilds what changed. Written files always have `\n` line endings.
+    - **Old files:** each language folder has a list of the files `pdsc` wrote, `.pdsc_files`.
+      `pdsc` removes the files on it that it no longer writes, for example after an entity is
+      renamed. Files that `pdsc` did not write, such as a build folder, are never touched.
   - **Unchanging code:** the pds runtime in `src/cpp/pds/` and the header schema in `src/fbs/` are
     normal source files. `pdsc` reads them and copies them into each library.
   - **Python 3.10 or newer.** `pds_add_library()` runs `pdsc` when CMake configures, so the code
@@ -103,9 +130,11 @@ pds uses the terms of its predecessor, [persistent-ds](https://github.com/Cooolr
   - **A copy in every library:** `pdsc` copies the runtime into the `cpp/` folder of each library,
     as the CMake target `pds::pds`. The first library that is added to a build defines the target,
     and the others use it, so the runtime is only built once.
-  - **Dependencies:** FlatBuffers, and xxHash or BLAKE3 for the hashes. The library uses them as
-    CMake targets when they exist, and otherwise as installed CMake packages. Each hash library
-    that is found is built in.
+  - **Dependencies:** FlatBuffers, and xxHash or BLAKE3 for the hashes, chosen with the options
+    `PDS_WITH_XXHASH` and `PDS_WITH_BLAKE3`. `cmake/PdsDependencies.cmake` in the project uses
+    them when they already exist as CMake targets, and otherwise downloads them at their pinned
+    releases. Pinned versions matter: the bytes that the FlatBuffers builder writes, and so the
+    hashes of the entities, must be the same in every build.
 - **CMake function:** `pds_add_library()`, in `cmake/Pds.cmake`, runs `pdsc` and adds the `cpp/`
   folder of the library it writes with `add_subdirectory()`. For example:
 
@@ -116,9 +145,25 @@ pds uses the terms of its predecessor, [persistent-ds](https://github.com/Cooolr
 
   - **`OUTPUT_DIRECTORY`:** where `pdsc` writes. The default is `<target>_generated` in the build
     folder. The examples write into their own `generated` folder instead.
+  - **`TESTS`:** `pdsc` also writes the tests of the entities, and they are built as
+    `<target>_tests` when `PDS_BUILD_TESTS` is on.
   - **When `pdsc` runs:** when CMake configures, so the `CMakeLists.txt` of the library exists
     before `add_subdirectory()`. CMake configures again by itself when a schema, `pdsc` or the
     code in `src/cpp/pds/` and `src/fbs/` changes.
+
+- **Generated tests:** with `pdsc --tests`, or `TESTS` in `pds_add_library()`, the C++ project
+  also has GoogleTest tests of each entity, made from its schema:
+  - a written entity, with a test value in every field, is read back in place with the same values
+  - an empty entity can be written and read back
+  - the fields that must be stored are stored
+  - an unchanged copy gives the same hash, and changing any one field gives a new hash
+  - `XView` reads both the editable and the locked entity
+
+  The test values of each field type come from `cpp.py`, like the rest of the C++ code. The tests
+  are built as `<library>_tests`, and CTest runs them, when `PDS_BUILD_TESTS` is on: by default
+  when the project is built on its own. A project that adds it with `add_subdirectory()` sets
+  `PDS_BUILD_TESTS` and calls `enable_testing()` itself. `cmake/PdsDependencies.cmake` downloads
+  GoogleTest only when the tests are built.
 
 ## Design
 
@@ -302,7 +347,7 @@ CountNodes(Edited);
   entity: its type name, and `X::Validate()`, which checks an `XView`.
 - **Packing:** free functions `Pack(Builder, const XEdit &)` pack an edit class into a FlatBuffer.
   They are in their own headers: `pds/packing.h` for the built-in item types, and a generated
-  `<schema>_packing.h` for the entities and items of each schema. Code that only reads never
+  `<namespace>_packing/<Entity>Packing.h` for each entity and item. Code that only reads never
   includes them, so the read-only headers stay small and quick to compile. `Store.Write()` and
   `ItemTable` find the right `Pack()` by argument-dependent lookup.
 - **Names that pds reserves:** a schema cannot have a table named `XEdit` or `XView` when it has a
@@ -451,11 +496,13 @@ CountNodes(Edited);
 
 ## Dependencies
 
-The dependencies are downloaded by `cmake/Dependencies.cmake`:
+The dependencies are downloaded by `cmake/Dependencies.cmake`. FlatBuffers, xxHash and BLAKE3 are
+pinned in `src/cpp/cmake/PdsDependencies.cmake`, which `pdsc` also copies into every C++ project
+it generates, so the versions are the same everywhere:
 
 | Dependency | Used for |
 |------------|----------|
-| [GoogleTest](https://github.com/google/googletest) | Unit tests of the C++ code, when `PDS_BUILD_TESTS` is on |
+| [GoogleTest](https://github.com/google/googletest) | Tests of the C++ code, and the tests that `pdsc` generates, when `PDS_BUILD_TESTS` is on |
 | [FlatBuffers](https://github.com/google/flatbuffers) | Serializing stored data |
 | [xxHash](https://github.com/Cyan4973/xxHash) | `xxh3-128` hashes, when `PDS_WITH_XXHASH` is on |
 | [BLAKE3](https://github.com/BLAKE3-team/BLAKE3) | `blake3` hashes, when `PDS_WITH_BLAKE3` is on |
@@ -481,10 +528,11 @@ ctest --test-dir build -C Debug --output-on-failure
 
 To leave out a hash library, configure with `-DPDS_WITH_XXHASH=OFF` or `-DPDS_WITH_BLAKE3=OFF`.
 
-`ctest` runs all tests: the GoogleTest tests of the examples, which also build and test the C++
-runtime, and the pytest tests of `pdsc`. To run only the `pdsc` tests, run pytest from
-`src/pdsc`, for example `../../.venv/bin/python -m pytest`. Configure with
-`-DPDS_BUILD_TESTS=OFF` to leave out the tests.
+`ctest` runs all tests: the GoogleTest tests that `pdsc` generates for the examples, which also
+build and test the C++ runtime, a build of the generated C++ project of each example on its own,
+and the pytest tests of `pdsc`. To run only the `pdsc` tests, run pytest from `src/pdsc`, for
+example `../../.venv/bin/python -m pytest`. Configure with `-DPDS_BUILD_TESTS=OFF` to leave out
+the tests.
 
 The build writes the generated library of each example into `examples/<example>/generated/`, which
 is ignored by git. Configure with `-DPDS_BUILD_EXAMPLES=OFF` to leave out the examples.
@@ -507,6 +555,7 @@ installed in it. pytest is only needed when the tests are on.
 | `examples/` | Example `.pds` schemas, one folder each with a test. The build writes the generated code into each folder. |
 | `src/` | Source files, one folder per language, and the generator |
 | `src/cpp/` | C++ code that `pdsc` copies into the libraries it generates |
+| `src/cpp/cmake/` | `PdsDependencies.cmake`: the pinned dependencies of every generated C++ project |
 | `src/cpp/pds/` | The C++ runtime library, which `pdsc` copies into each library it generates |
 | `src/fbs/` | The header schema of entity files, which `pdsc` copies into each library |
 | `src/pdsc/` | The generator `pdsc`, in Python, with its grammar `pds.lark` |

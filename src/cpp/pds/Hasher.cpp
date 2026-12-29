@@ -1,6 +1,6 @@
-#include "pds/Hasher.h"
+#include "Hasher.h"
 
-#include "pds/Hash.h"
+#include "Hash.h"
 
 #include <stdexcept>
 #include <string>

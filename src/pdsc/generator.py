@@ -5,6 +5,7 @@ Every output language is a self-contained folder of the output directory: fbs/, 
 python/, csharp/ and rust/.
 """
 
+import dataclasses
 import pathlib
 import subprocess
 import tempfile
@@ -18,13 +19,21 @@ from pdsc import parser
 from pdsc.errors import GenerationError
 from pdsc.errors import SchemaError
 from pdsc.outputs import CopiedFile
+from pdsc.outputs import LibraryOptions
 from pdsc.outputs import RenderedFile
 from pdsc.outputs import WriteIfChanged
 
 TemplateDirectory = pathlib.Path(__file__).resolve().parent / "templates"
 
-# The output languages, each with its function MakeFiles()
-Languages = [fbs, cpp]
+# The output languages by the name of their folder, each with its function MakeFiles()
+Languages = {
+    "fbs": fbs,
+    "cpp": cpp,
+}
+
+# The list of the files that pdsc wrote, kept in each language folder. pdsc removes the files on
+# the list that it no longer writes, and never touches other files, such as a build folder.
+WrittenFilesListName = ".pdsc_files"
 
 # The options of flatc for C++
 FlatcCppOptions = ["--cpp", "--cpp-std", "c++17", "--scoped-enums", "--gen-compare"]
@@ -80,8 +89,13 @@ def WriteFiles(Files: list[RenderedFile | CopiedFile]) -> None:
             WriteIfChanged(File.Path, Contents.encode("utf-8"))
 
 
-def RunFlatc(FlatcFile: pathlib.Path, FbsFile: pathlib.Path, CppDirectory: pathlib.Path) -> None:
-    """Runs flatc on a .fbs file, and writes the C++ code that changed to a folder.
+def RunFlatc(
+    FlatcFile: pathlib.Path,
+    FbsFile: pathlib.Path,
+    CppDirectory: pathlib.Path,
+) -> list[pathlib.Path]:
+    """Runs flatc on a .fbs file, writes the C++ code that changed to a folder, and returns the
+    files that flatc wrote.
 
     flatc writes to a temporary folder first, so files that did not change keep their time.
     """
@@ -92,8 +106,65 @@ def RunFlatc(FlatcFile: pathlib.Path, FbsFile: pathlib.Path, CppDirectory: pathl
             Output = (Result.stdout + Result.stderr).rstrip()
             raise GenerationError(f"flatc failed on {FbsFile}:\n{Output}")
 
+        Files = []
         for Written in sorted(pathlib.Path(TemporaryDirectory).iterdir()):
             WriteIfChanged(CppDirectory / Written.name, Written.read_bytes())
+            Files.append(CppDirectory / Written.name)
+        return Files
+
+
+def WriteFlatcCode(
+    Schemas: list[model.Schema],
+    FbsFiles: list[RenderedFile | CopiedFile],
+    OutputDirectory: pathlib.Path,
+    FlatcFile: pathlib.Path,
+) -> list[pathlib.Path]:
+    """Writes the C++ code that flatc generates from the .fbs files, and returns the files.
+
+    The .fbs files are written to a temporary folder for flatc, so the C++ code does not depend
+    on the fbs/ folder of the output.
+    """
+    with tempfile.TemporaryDirectory() as TemporaryDirectory:
+        FbsDirectory = pathlib.Path(TemporaryDirectory)
+        Moved = [
+            dataclasses.replace(File, Path=FbsDirectory / File.Path.relative_to(OutputDirectory))
+            for File in FbsFiles
+        ]
+        WriteFiles(Moved)
+
+        Files = []
+        for FbsFile, CppDirectory in cpp.GetFlatcRuns(Schemas, OutputDirectory):
+            FbsCopy = FbsDirectory / FbsFile.relative_to(OutputDirectory)
+            Files += RunFlatc(FlatcFile, FbsCopy, CppDirectory)
+        return Files
+
+
+def RemoveOldFiles(LanguageDirectory: pathlib.Path, WrittenFiles: list[pathlib.Path]) -> None:
+    """Removes the files that pdsc wrote last time to a language folder, but not this time, and
+    keeps the list of the files written this time.
+
+    Folders that are empty after this are removed too.
+    """
+    ListFile = LanguageDirectory / WrittenFilesListName
+    Written = sorted({File.relative_to(LanguageDirectory).as_posix() for File in WrittenFiles})
+
+    WrittenBefore = []
+    if ListFile.is_file():
+        WrittenBefore = ListFile.read_text(encoding="utf-8").splitlines()
+
+    for Name in WrittenBefore:
+        if Name in Written:
+            continue
+        OldFile = LanguageDirectory / Name
+        OldFile.unlink(missing_ok=True)
+
+        # Remove the folders that are now empty, up to the language folder
+        Folder = OldFile.parent
+        while Folder != LanguageDirectory and Folder.is_dir() and not any(Folder.iterdir()):
+            Folder.rmdir()
+            Folder = Folder.parent
+
+    WriteIfChanged(ListFile, "".join(f"{Name}\n" for Name in Written).encode("utf-8"))
 
 
 def Generate(
@@ -101,21 +172,38 @@ def Generate(
     LibraryName: str,
     OutputDirectory: pathlib.Path,
     FlatcFile: pathlib.Path | None,
+    LanguageNames: list[str] | None = None,
+    WithTests: bool = False,
 ) -> None:
     """Writes the library of one or more .pds files, with one folder per output language.
 
-    Every check runs before the first file is written, so schemas with an error write nothing.
-    flatc is only run when FlatcFile is given; without it, the C++ library is not complete.
+    LanguageNames chooses the languages to write, by the names in Languages; all when it is None.
+    WithTests also writes GoogleTest tests of the C++ library.
+    Every check runs for every language before the first file is written, so schemas with an
+    error write nothing. flatc is only run when FlatcFile is given; without it, the C++ project is
+    not complete.
     """
+    if LanguageNames is None:
+        LanguageNames = list(Languages)
+    for Name in LanguageNames:
+        if Name not in Languages:
+            raise GenerationError(f"there is no output language '{Name}'")
+
     Schemas = ReadSchemaFiles(SchemaFiles)
+    Library = LibraryOptions(Name=LibraryName, WithTests=WithTests)
 
-    # Make every file first, which checks the schemas for each language
-    Files: list[RenderedFile | CopiedFile] = []
-    for Language in Languages:
-        Files += Language.MakeFiles(Schemas, LibraryName, OutputDirectory)
+    # Make the files of every language, which checks the schemas for each of them
+    FilesOfLanguage = {
+        Name: Language.MakeFiles(Schemas, Library, OutputDirectory)
+        for Name, Language in Languages.items()
+    }
 
-    WriteFiles(Files)
+    for Name in LanguageNames:
+        WriteFiles(FilesOfLanguage[Name])
+        WrittenFiles = [File.Path for File in FilesOfLanguage[Name]]
 
-    if FlatcFile is not None:
-        for FbsFile, CppDirectory in cpp.GetFlatcRuns(Schemas, OutputDirectory):
-            RunFlatc(FlatcFile, FbsFile, CppDirectory)
+        if Name == "cpp" and FlatcFile is not None:
+            FbsFiles = FilesOfLanguage["fbs"]
+            WrittenFiles += WriteFlatcCode(Schemas, FbsFiles, OutputDirectory, FlatcFile)
+
+        RemoveOldFiles(OutputDirectory / Name, WrittenFiles)

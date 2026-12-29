@@ -1,10 +1,10 @@
 #pragma once
 
-#include "pds/Entity.h"
-#include "pds/EntityFile.h"
-#include "pds/Hash.h"
-#include "pds/MappedFile.h"
-#include "pds/ValidationReport.h"
+#include "Entity.h"
+#include "EntityFile.h"
+#include "Hash.h"
+#include "MappedFile.h"
+#include "ValidationReport.h"
 
 #include <flatbuffers/flatbuffers.h>
 
@@ -30,7 +30,7 @@ namespace pds
         /// @brief Validates, packs and writes an editable entity, and returns its hash.
         /// @details Throws ValidationError if the entity is not valid. If an entity with the same
         ///          hash is already stored, nothing is written. The caller must include the packing
-        ///          header of the entity, <namespace>/<schema>_packing.h, which declares its
+        ///          header of the entity, <namespace>_packing/<Entity>Packing.h, which declares its
         ///          Pack() function.
         /// @tparam EditType The edit class of the entity, <Entity>Edit.
         template<class EditType>

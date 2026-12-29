@@ -1,8 +1,8 @@
 #pragma once
 
-#include "pds/EntityFile.h"
-#include "pds/Hash.h"
-#include "pds/fwd.h"
+#include "EntityFile.h"
+#include "Hash.h"
+#include "fwd.h"
 
 #include <cstdint>
 #include <memory>

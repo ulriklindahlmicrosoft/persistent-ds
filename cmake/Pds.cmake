@@ -2,13 +2,18 @@
 #
 #   pds_add_library(<target>
 #       SCHEMAS <file.pds>...
-#       [OUTPUT_DIRECTORY <directory>])
+#       [OUTPUT_DIRECTORY <directory>]
+#       [TESTS])
 #
 # pdsc writes a self-contained library to the output directory, with one folder per output
 # language: fbs/ and cpp/. The default output directory is <target>_generated in the current
 # binary directory. The cpp/ folder is a CMake library named <target>, which this function adds
-# with add_subdirectory(). Code that uses it includes the generated headers by namespace:
-# "<namespace>/<schema>_pds.h", where the parts of the namespace are folders.
+# with add_subdirectory(). Code that uses it includes the classes of an entity with
+# <namespace/Entity.h>, and its packing with <namespace_packing/EntityPacking.h>, where the parts
+# of the namespace are folders.
+#
+# With TESTS, pdsc also writes GoogleTest tests of the entities into cpp/tests/. They are built as
+# <target>_tests when PDS_BUILD_TESTS is on, and CTest runs them.
 #
 # pdsc runs when CMake configures, so the files of the library are known. CMake configures again
 # when a schema, pdsc, or the pds runtime in src/ changes.
@@ -83,13 +88,13 @@ file(GLOB_RECURSE PdscFiles CONFIGURE_DEPENDS
     "${PdsSourceDirectory}/pdsc/*.py"
     "${PdsSourceDirectory}/pdsc/*.lark"
     "${PdsSourceDirectory}/pdsc/*.jinja"
-    "${PdsSourceDirectory}/cpp/pds/*"
+    "${PdsSourceDirectory}/cpp/*"
     "${PdsSourceDirectory}/fbs/*"
 )
 list(FILTER PdscFiles EXCLUDE REGEX "/pdsc/tests/")
 
 function(pds_add_library Target)
-    cmake_parse_arguments(PARSE_ARGV 1 Argument "" "OUTPUT_DIRECTORY" "SCHEMAS")
+    cmake_parse_arguments(PARSE_ARGV 1 Argument "TESTS" "OUTPUT_DIRECTORY" "SCHEMAS")
 
     if(NOT Argument_SCHEMAS)
         message(FATAL_ERROR "pds_add_library(${Target}) has no SCHEMAS.")
@@ -106,11 +111,16 @@ function(pds_add_library Target)
         list(APPEND SchemaFiles "${SchemaFile}")
     endforeach()
 
+    set(TestsArgument "")
+    if(Argument_TESTS)
+        set(TestsArgument --tests)
+    endif()
+
     # Generate the library. pdsc only writes the files that changed.
     message(STATUS "Generating the pds library ${Target} in ${OutputDirectory}")
     execute_process(
         COMMAND ${PdscCommand} --library "${Target}" --output "${OutputDirectory}"
-                --flatc "${PDS_FLATC_EXECUTABLE}" ${SchemaFiles}
+                --flatc "${PDS_FLATC_EXECUTABLE}" ${TestsArgument} ${SchemaFiles}
         ERROR_VARIABLE ErrorText
         RESULT_VARIABLE GenerateResult
     )

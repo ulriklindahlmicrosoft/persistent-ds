@@ -1,8 +1,8 @@
 #pragma once
 
-#include "pds/Hash.h"
+#include "Hash.h"
 
-#include "pds/header_generated.h"
+#include "header_generated.h"
 
 #include <cstddef>
 #include <cstdint>
